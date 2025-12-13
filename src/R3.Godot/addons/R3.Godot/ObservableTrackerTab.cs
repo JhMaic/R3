@@ -23,6 +23,7 @@ public partial class ObservableTrackerTab : VBoxContainer
     private bool _hideOperators;
 
     private double _refreshTimer;
+    private LineEdit? _searchBox;
     private bool _simpleTrace;
     private ObservableTrackerTree? _tree;
 
@@ -147,6 +148,20 @@ public partial class ObservableTrackerTab : VBoxContainer
         var simpleTraceToggle = new CheckButton
             { Text = "Simple Trace", TooltipText = "Hide Godot/R3/System internal calls." };
 
+        _searchBox = new LineEdit
+        {
+            PlaceholderText = "Search...",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ClearButtonEnabled = true
+        };
+
+        _searchBox.TextChanged += text =>
+        {
+            if (IsInstanceValid(_tree))
+                _tree.SetFilterText(text);
+        };
+
+
         var reloadButton = new Button { Text = "Refresh" };
         var GCButton = new Button { Text = "GC" };
 
@@ -209,6 +224,9 @@ public partial class ObservableTrackerTab : VBoxContainer
         headPanelLayout.AddChild(hideOperatorsToggle);
         headPanelLayout.AddChild(simpleTraceToggle);
 
+        headPanelLayout.AddChild(new VSeparator());
+
+        headPanelLayout.AddChild(_searchBox);
         headPanelLayout.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.Expand });
         headPanelLayout.AddChild(reloadButton);
         headPanelLayout.AddChild(GCButton);

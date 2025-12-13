@@ -17,6 +17,10 @@ public partial class ObservableTrackerTree : Tree
     private static readonly Regex StackTraceRegex =
         new(@"\s+in\s+(?<path>.+):line\s+(?<line>\d+)", RegexOptions.Compiled);
 
+    // Regex to extract [Name] Type format
+    private static readonly Regex NamedTypeRegex =
+        new(@"^\[(?<name>.+)\]\s*(?<type>.+)$", RegexOptions.Compiled);
+
     private static readonly string[] OperatorKeywords = new[]
     {
         "Where", "Select", "Take", "Skip", "Do",
@@ -29,6 +33,7 @@ public partial class ObservableTrackerTree : Tree
     };
 
     private ObservableTrackerDebuggerPlugin? _debuggerPlugin;
+    private string _filterText = "";
     private bool _hideOperators;
     private IEnumerable<TrackingState>? _lastStates;
 
@@ -46,13 +51,17 @@ public partial class ObservableTrackerTree : Tree
         Columns = 3;
         ColumnTitlesVisible = true;
 
-        SetColumnTitle(0, "Type");
+        SetColumnTitle(0, "Observable");
         SetColumnTitle(1, "Created At");
         SetColumnTitle(2, "StackTrace");
 
         SetColumnExpand(0, true);
         SetColumnExpand(1, true);
         SetColumnExpand(2, true);
+
+        SetColumnCustomMinimumWidth(0, 200);
+        SetColumnCustomMinimumWidth(1, 100);
+        SetColumnCustomMinimumWidth(2, 250);
 
         SetColumnExpandRatio(0, 4);
         SetColumnExpandRatio(1, 2);
@@ -63,6 +72,8 @@ public partial class ObservableTrackerTree : Tree
         SetColumnClipContent(2, true);
 
         HideRoot = true;
+
+        SizeFlagsHorizontal = SizeFlags.ExpandFill;
         SizeFlagsVertical = SizeFlags.ExpandFill;
 
         ItemActivated += OnItemActivated;
@@ -101,10 +112,8 @@ public partial class ObservableTrackerTree : Tree
         if (!FileAccess.FileExists(resPath))
         {
             if (!FileAccess.FileExists(absolutePath))
-            {
-                GD.PrintErr($"[R3 Tracker] Cannot find script file: {resPath}");
+                // Cannot find script file
                 return;
-            }
 
             resPath = absolutePath;
         }
@@ -131,6 +140,13 @@ public partial class ObservableTrackerTree : Tree
     {
         Clear();
         _lastStates = null;
+    }
+
+    public void SetFilterText(string text)
+    {
+        _filterText = text?.Trim() ?? ""; // Simple null check
+        if (_lastStates != null)
+            RefreshTree(_lastStates);
     }
 
     public void SetHideOperators(bool hide)
@@ -166,6 +182,7 @@ public partial class ObservableTrackerTree : Tree
             if (count >= MaxItems)
                 break;
 
+            // ... filtering logic ...
             if (_hideOperators)
             {
                 var isOperator = OperatorKeywords.Any(keyword => state.FormattedType.Contains(keyword));
@@ -175,18 +192,40 @@ public partial class ObservableTrackerTree : Tree
                     continue;
             }
 
+            // Search logic: Only search the Observable column (FormattedType)
+            if (!string.IsNullOrWhiteSpace(_filterText))
+                if (state.FormattedType.IndexOf(_filterText, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+
             count++;
             var row = CreateItem(root);
 
-            row.SetText(0, state.FormattedType);
-            row.SetTooltipText(0, state.FormattedType);
+            // --- 1. UI Name Highlighting ---
+            var displayType = state.FormattedType;
+            var match = NamedTypeRegex.Match(displayType);
 
-            // Time Display
+            if (match.Success)
+            {
+                var name = match.Groups["name"].Value;
+                // Show full text but highlight row color (Tree doesn't support multi-colored cells)
+                row.SetText(0, displayType);
+                row.SetTooltipText(0, $"Name: {name}\nType: {state.FormattedType}");
+            }
+            else
+            {
+                row.SetText(0, displayType);
+                row.SetTooltipText(0, state.FormattedType);
+
+                if (state.FormattedType.Contains(" : "))
+                    row.SetCustomColor(0, new Color(0.6f, 1f, 0.6f));
+            }
+
+
             var localTime = state.AddTime.ToLocalTime();
             row.SetText(1, localTime.ToString("HH:mm:ss.fff"));
-
             var elapsed = DateTime.Now - localTime;
             row.SetTooltipText(1, $"Created at: {localTime}\nElapsed: {elapsed.TotalSeconds:0.00}s ago");
+
 
             var displayTrace = state.StackTrace;
             if (_simpleTrace)
@@ -195,9 +234,12 @@ public partial class ObservableTrackerTree : Tree
             if (string.IsNullOrWhiteSpace(displayTrace) && !string.IsNullOrWhiteSpace(state.StackTrace))
                 displayTrace = state.StackTrace.Split('\n').FirstOrDefault() ?? "";
 
+            // Ensure the first line displayed is the target for jumping.
+            // FilterStackTrace handles the filtering, so the first line here is the caller.
             row.SetText(2, displayTrace);
             row.SetTooltipText(2, state.StackTrace + "\n\n(Double-click to jump to source)");
         }
+
 
         if (states.Count() > MaxItems)
         {
@@ -227,12 +269,14 @@ public partial class ObservableTrackerTree : Tree
                 continue;
 
             // Filter Godot & R3 internal calls
+            // Core modification: Add R3TrackerExtensions to filter list
             if (l.Contains(".InvokeGodotClassMethod") ||
                 l.Contains(".HasGodotClassMethod") ||
                 l.Contains(".RestoreGodotObjectData") ||
                 l.Contains(".SaveGodotObjectData") ||
                 l.Contains("System.Reactive") ||
-                l.Contains("R3.Observable"))
+                l.Contains("R3.Observable") ||
+                l.Contains("R3TrackerExtensions"))
                 continue;
 
             sb.AppendLine(l);
